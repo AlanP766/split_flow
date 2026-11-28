@@ -1,206 +1,204 @@
 import 'package:flutter/material.dart';
-import '../data/app_store.dart';
+import '../data/app_repository.dart';
+import '../data/format.dart';
+import '../models/models.dart';
+import '../widgets/widgets.dart';
 
+/// Sirve para agregar y para editar (si recibe [expense]).
 class AddExpenseScreen extends StatefulWidget {
-  const AddExpenseScreen({super.key});
+  const AddExpenseScreen({super.key, required this.group, this.expense});
+  final Group group;
+  final Expense? expense;
 
   @override
   State<AddExpenseScreen> createState() => _AddExpenseScreenState();
 }
 
 class _AddExpenseScreenState extends State<AddExpenseScreen> {
-  final formKey = GlobalKey<FormState>();
-  final nameController = TextEditingController();
-  final amountController = TextEditingController();
+  final _form = GlobalKey<FormState>();
+  final _title = TextEditingController();
+  final _amount = TextEditingController();
+  final Map<String, TextEditingController> _vals = {};
+  late String _paidBy;
+  late Set<String> _selected;
+  ExpenseCategory _cat = ExpenseCategory.otros;
+  SplitMethod _method = SplitMethod.equal;
+  late final List<AppUser> _members;
 
-  String? payer;
-  String splitMethod = 'Partes iguales';
+  bool get _editing => widget.expense != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final repo = AppRepository.instance;
+    _members = repo.membersOf(widget.group);
+    for (final m in _members) {
+      _vals[m.id] = TextEditingController();
+    }
+    final e = widget.expense;
+    if (e != null) {
+      _title.text = e.title;
+      _amount.text = e.amount.toString();
+      _paidBy = _members.any((m) => m.id == e.paidBy) ? e.paidBy : _members.first.id;
+      _cat = e.category;
+      _method = e.method;
+      _selected = e.shares.keys.where((id) => _vals.containsKey(id)).toSet();
+      e.shares.forEach((id, v) {
+        if (!_vals.containsKey(id)) return;
+        if (e.method == SplitMethod.amount) _vals[id]!.text = v.toStringAsFixed(2);
+        if (e.method == SplitMethod.percent && e.amount > 0) {
+          _vals[id]!.text = (v / e.amount * 100).toStringAsFixed(1);
+        }
+      });
+    } else {
+      _paidBy = _members.any((m) => m.id == repo.me.id) ? repo.me.id : _members.first.id;
+      _selected = _members.map((m) => m.id).toSet();
+    }
+  }
 
   @override
   void dispose() {
-    nameController.dispose();
-    amountController.dispose();
+    _title.dispose();
+    _amount.dispose();
+    for (final c in _vals.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
-  void saveExpense() {
-    if (!formKey.currentState!.validate()) {
+  void _save() {
+    if (!_form.currentState!.validate()) return;
+    final amount = parseNum(_amount.text);
+    if (amount <= 0) {
+      showMsg(context, 'La cantidad debe ser mayor a 0');
       return;
     }
-
-    if (payer == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Selecciona quién pagó el gasto.')),
-      );
+    if (_selected.isEmpty) {
+      showMsg(context, 'Selecciona al menos un participante');
       return;
     }
-
-    final amount = double.parse(
-      amountController.text.trim().replaceAll(',', '.'),
-    );
-
-    AppStore.instance.addExpense(
-      description: nameController.text.trim(),
-      amount: amount,
-      paidBy: payer!,
-      splitMethod: splitMethod,
-    );
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('¡Gasto registrado correctamente!'),
-      ),
-    );
-
-    Navigator.pop(context, true);
+    final shares = <String, double>{};
+    if (_method == SplitMethod.equal) {
+      final each = amount / _selected.length;
+      for (final id in _selected) {
+        shares[id] = each;
+      }
+    } else {
+      double sum = 0;
+      for (final id in _selected) {
+        final v = parseNum(_vals[id]!.text);
+        sum += v;
+        shares[id] = v;
+      }
+      if (_method == SplitMethod.amount) {
+        if ((sum - amount).abs() > 0.01) {
+          showMsg(context, 'Las cantidades suman ${money(sum)} y deben sumar ${money(amount)}');
+          return;
+        }
+      } else {
+        if ((sum - 100).abs() > 0.1) {
+          showMsg(context, 'Los porcentajes suman ${sum.toStringAsFixed(1)}% y deben sumar 100%');
+          return;
+        }
+        shares.updateAll((id, p) => amount * p / 100);
+      }
+    }
+    final repo = AppRepository.instance;
+    if (_editing) {
+      repo.updateExpense(widget.expense!,
+          title: _title.text, amount: amount, paidBy: _paidBy, method: _method, category: _cat, shares: shares);
+    } else {
+      repo.addExpense(
+          group: widget.group,
+          title: _title.text,
+          amount: amount,
+          paidBy: _paidBy,
+          method: _method,
+          category: _cat,
+          shares: shares);
+    }
+    Navigator.pop(context);
+    showMsg(context, _editing ? 'Gasto actualizado' : '¡Listo! Tu gasto se ha registrado correctamente');
   }
 
   @override
   Widget build(BuildContext context) {
-    const purple = Color(0xFF6C5CE7);
-    final store = AppStore.instance;
-
+    final amount = parseNum(_amount.text);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Agregar gasto'),
-      ),
-      body: AnimatedBuilder(
-        animation: store,
-        builder: (context, _) {
-          // Obtenemos los nombres de los integrantes dinámicamente desde el store
-          final peopleNames = store.members.map((m) => m.name).toList();
-
-          // Si la lista no está vacía y el pagador actual no es válido, asignamos el primero por defecto
-          if (peopleNames.isNotEmpty && (payer == null || !peopleNames.contains(payer))) {
-            payer = peopleNames.first;
-          }
-
-          return Form(
-            key: formKey,
-            child: ListView(
-              padding: const EdgeInsets.all(20),
+      appBar: AppBar(title: Text(_editing ? 'Editar gasto' : 'Agregar gasto')),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Form(
+            key: _form,
+            child: Column(
               children: [
-                TextFormField(
-                  controller: nameController,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(
-                    labelText: 'Nombre del gasto',
-                    hintText: 'Ej. Comida',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.receipt_long),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Escribe el nombre del gasto.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                TextFormField(
-                  controller: amountController,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Cantidad',
-                    prefixText: '\$ ',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.attach_money),
-                  ),
-                  validator: (value) {
-                    final amount = double.tryParse(
-                      (value ?? '').trim().replaceAll(',', '.'),
-                    );
-
-                    if (amount == null || amount <= 0) {
-                      return 'Ingresa una cantidad mayor que cero.';
-                    }
-
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Selector dinámico conectado a AppStore
-                DropdownButtonFormField<String>(
-                  value: peopleNames.contains(payer) ? payer : null,
-                  decoration: const InputDecoration(
-                    labelText: '¿Quién pagó?',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.person_outline),
-                  ),
-                  items: peopleNames.isEmpty
-                      ? []
-                      : peopleNames.map((person) {
-                          return DropdownMenuItem(
-                            value: person,
-                            child: Text(person),
-                          );
-                        }).toList(),
-                  onChanged: peopleNames.isEmpty
-                      ? null
-                      : (value) {
-                          if (value != null) {
-                            setState(() => payer = value);
-                          }
-                        },
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Selecciona un pagador.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                DropdownButtonFormField<String>(
-                  value: splitMethod,
-                  decoration: const InputDecoration(
-                    labelText: 'Método de división',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.call_split),
-                  ),
-                  items: [
-                    'Partes iguales',
-                    'Por cantidad',
-                    'Por porcentaje',
-                  ].map((method) {
-                    return DropdownMenuItem(
-                      value: method,
-                      child: Text(method),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() => splitMethod = value);
-                    }
-                  },
-                ),
-                const SizedBox(height: 18),
-
-                Text(
-                  peopleNames.isEmpty
-                      ? 'Participantes: Ninguno registrado aún'
-                      : 'Participantes: ${peopleNames.join(', ')}',
-                  style: const TextStyle(color: Colors.black54),
-                ),
-                const SizedBox(height: 24),
-
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: purple,
-                    padding: const EdgeInsets.symmetric(vertical: 15),
-                  ),
-                  onPressed: peopleNames.isEmpty ? null : saveExpense,
-                  icon: const Icon(Icons.check),
-                  label: const Text('Registrar gasto'),
+                AppTextField(controller: _title, label: 'Nombre del gasto', hint: 'Ej. Comida', validator: requiredField),
+                AppTextField(
+                  controller: _amount,
+                  label: 'Cantidad',
+                  icon: Icons.attach_money_rounded,
+                  keyboard: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  validator: (v) => parseNum(v ?? '') <= 0 ? 'Ingresa una cantidad válida' : null,
                 ),
               ],
             ),
-          );
-        },
+          ),
+          DropdownButtonFormField<ExpenseCategory>(
+            initialValue: _cat,
+            decoration: const InputDecoration(labelText: 'Categoría'),
+            items: [for (final c in ExpenseCategory.values) DropdownMenuItem(value: c, child: Text(c.label))],
+            onChanged: (v) => setState(() => _cat = v ?? _cat),
+          ),
+          const SizedBox(height: 14),
+          DropdownButtonFormField<String>(
+            initialValue: _paidBy,
+            decoration: const InputDecoration(labelText: '¿Quién pagó?'),
+            items: [for (final m in _members) DropdownMenuItem(value: m.id, child: Text(m.name))],
+            onChanged: (v) => setState(() => _paidBy = v ?? _paidBy),
+          ),
+          const SizedBox(height: 14),
+          DropdownButtonFormField<SplitMethod>(
+            initialValue: _method,
+            decoration: const InputDecoration(labelText: 'Método de división'),
+            items: [for (final m in SplitMethod.values) DropdownMenuItem(value: m, child: Text(m.label))],
+            onChanged: (v) => setState(() => _method = v ?? _method),
+          ),
+          const SectionTitle('Participantes'),
+          for (final m in _members)
+            AppCard(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Row(
+                children: [
+                  Checkbox(
+                    value: _selected.contains(m.id),
+                    onChanged: (v) => setState(() => v == true ? _selected.add(m.id) : _selected.remove(m.id)),
+                  ),
+                  Expanded(child: Text(m.name)),
+                  if (_selected.contains(m.id))
+                    if (_method == SplitMethod.equal)
+                      Text(money(_selected.isEmpty ? 0 : amount / _selected.length),
+                          style: const TextStyle(fontWeight: FontWeight.w600))
+                    else
+                      SizedBox(
+                        width: 100,
+                        child: TextField(
+                          controller: _vals[m.id],
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            suffixText: _method == SplitMethod.percent ? '%' : null,
+                            prefixText: _method == SplitMethod.amount ? '\$' : null,
+                          ),
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 16),
+          PrimaryButton(label: _editing ? 'Guardar cambios' : 'Registrar gasto', onPressed: _save),
+        ],
       ),
     );
   }

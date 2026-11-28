@@ -1,9 +1,10 @@
-
 import 'package:flutter/material.dart';
-import '../data/demo_auth.dart';
-import 'main_navigation.dart';
+import '../data/app_repository.dart';
+import '../widgets/widgets.dart';
+import 'home_shell.dart';
+import 'recover_screen.dart';
 import 'register_screen.dart';
-import 'role_router.dart';
+import 'role_selection_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -13,154 +14,121 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _formKey = GlobalKey<FormState>();
+  final _form = GlobalKey<FormState>();
   final _email = TextEditingController();
-  final _password = TextEditingController();
-
-  bool _hidePassword = true;
-  String? _error;
+  final _pass = TextEditingController();
 
   @override
   void dispose() {
     _email.dispose();
-    _password.dispose();
+    _pass.dispose();
     super.dispose();
   }
 
-  void _login() {
-    if (!_formKey.currentState!.validate()) return;
+  bool _loading = false;
 
-    final error = DemoAuth.login(
-      email: _email.text,
-      password: _password.text,
+  Future<void> _login() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() => _loading = true);
+    final err = await AppRepository.instance.login(_email.text, _pass.text);
+    if (!mounted) return;
+    setState(() => _loading = false);
+    if (err != null) {
+      showMsg(context, err);
+      return;
+    }
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const HomeShell()),
+      (r) => false,
     );
+  }
 
-    setState(() => _error = error);
-
-    if (error == null && mounted) {
-  Navigator.pushAndRemoveUntil(
-    context,
-    MaterialPageRoute(
-      builder: (_) => const RoleRouter(),
-    ),
-    (route) => false,
-  );
-}
+  Future<void> _google() async {
+    setState(() => _loading = true);
+    final r = await AppRepository.instance.loginWithGoogle();
+    if (!mounted) return;
+    setState(() => _loading = false);
+    if (r.error != null) {
+      showMsg(context, r.error!);
+      return;
+    }
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => r.isNew ? const RoleSelectionScreen() : const HomeShell()),
+      (_) => false,
+    );
   }
 
   @override
-  Widget build(BuildContext context) {
-    const purple = Color(0xFF6C5CE7);
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Iniciar sesión')),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Iniciar sesión')),
+        body: SafeArea(
+          child: ListView(
             padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Form(
-                key: _formKey,
+            children: [
+              const Center(child: Icon(Icons.groups_rounded, size: 64, color: AppColors.primary)),
+              const SizedBox(height: 8),
+              const Center(child: Text('Bienvenido de nuevo', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+              const SizedBox(height: 24),
+              Form(
+                key: _form,
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Icon(
-                      Icons.lock_outline,
-                      size: 50,
-                      color: purple,
-                    ),
-                    const SizedBox(height: 15),
-                    const Text(
-                      '¡Qué bueno verte!',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 25,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 25),
-                    TextFormField(
+                    AppTextField(
                       controller: _email,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(
-                        labelText: 'Correo electrónico',
-                        prefixIcon: Icon(Icons.email_outlined),
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
-                          return 'Escribe tu correo.';
-                        }
-                        if (!value.contains('@')) {
-                          return 'Escribe un correo válido.';
-                        }
-                        return null;
-                      },
+                      label: 'Correo electrónico',
+                      icon: Icons.mail_outline_rounded,
+                      keyboard: TextInputType.emailAddress,
+                      validator: (v) => (v == null || !v.contains('@')) ? 'Correo no válido' : null,
                     ),
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      controller: _password,
-                      obscureText: _hidePassword,
-                      decoration: InputDecoration(
-                        labelText: 'Contraseña',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        border: const OutlineInputBorder(),
-                        suffixIcon: IconButton(
-                          onPressed: () {
-                            setState(() {
-                              _hidePassword = !_hidePassword;
-                            });
-                          },
-                          icon: Icon(
-                            _hidePassword
-                                ? Icons.visibility
-                                : Icons.visibility_off,
-                          ),
-                        ),
-                      ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Escribe tu contraseña.';
-                        }
-                        return null;
-                      },
-                    ),
-                    if (_error != null) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        _error!,
-                        style: const TextStyle(color: Colors.red),
-                      ),
-                    ],
-                    const SizedBox(height: 22),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: purple,
-                        padding: const EdgeInsets.all(16),
-                      ),
-                      onPressed: _login,
-                      child: const Text('Entrar'),
-                    ),
-
-                    TextButton(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const RegisterScreen(),
-                          ),
-                        );
-                      },
-                      child: const Text('¿No tienes cuenta? Regístrate'),
+                    AppTextField(
+                      controller: _pass,
+                      label: 'Contraseña',
+                      icon: Icons.lock_outline_rounded,
+                      obscure: true,
+                      validator: requiredField,
                     ),
                   ],
                 ),
               ),
-            ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => push(context, const RecoverScreen()),
+                  child: const Text('¿Olvidaste tu contraseña?'),
+                ),
+              ),
+              PrimaryButton(label: _loading ? 'Entrando...' : 'Iniciar sesión', onPressed: _loading ? null : _login),
+              const SizedBox(height: 18),
+              const Row(children: [
+                Expanded(child: Divider()),
+                Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('o continúa con')),
+                Expanded(child: Divider()),
+              ]),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: OutlinedButton.icon(
+                  onPressed: _loading ? null : _google,
+                  icon: const Icon(Icons.g_mobiledata_rounded, size: 32),
+                  label: const Text('Continuar con Google'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text('¿No tienes cuenta?'),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(builder: (_) => const RegisterScreen()),
+                    ),
+                    child: const Text('Regístrate'),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
-      ),
-    );
-  }
+      );
 }

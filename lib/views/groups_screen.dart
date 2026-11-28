@@ -1,55 +1,64 @@
 import 'package:flutter/material.dart';
-import '../data/sample_data.dart';
-import '../widgets/group_tile.dart';
-import '../widgets/page_title.dart';
-import 'group_detail_screen.dart';
+import '../widgets/widgets.dart';
+import 'create_group_screen.dart';
 
-class GroupsScreen extends StatelessWidget {
-  const GroupsScreen({super.key});
+class GroupsScreen extends StatefulWidget {
+  const GroupsScreen({super.key, this.standalone = false});
+  final bool standalone;
 
   @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const PageTitle(title: 'Mis grupos', subtitle: 'Tus gastos compartidos'),
-        const SizedBox(height: 18),
-        ...sampleGroups.map((group) => GroupTile(
-          name: group.name,
-          members: group.members,
-          pending: group.pending,
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => GroupDetailScreen(groupName: group.name))),
-        )),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF6C5CE7), padding: const EdgeInsets.symmetric(vertical: 15)),
-          onPressed: () => showDialog<void>(
-            context: context,
-            builder: (dialogContext) {
-              final controller = TextEditingController();
-              return AlertDialog(
-                title: const Text('Crear grupo'),
-                content: TextField(controller: controller, decoration: const InputDecoration(labelText: 'Nombre del grupo')),
-                actions: [
-                  TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
-                  FilledButton(
-                    onPressed: () {
-                      final name = controller.text.trim();
-                      Navigator.pop(dialogContext);
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text(name.isEmpty ? 'Escribe un nombre para el grupo.' : 'Grupo "$name" (demo). Para guardarlo, conecta una base de datos.'),
-                      ));
-                    },
-                    child: const Text('Crear'),
+  State<GroupsScreen> createState() => _GroupsScreenState();
+}
+
+class _GroupsScreenState extends State<GroupsScreen> {
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) => RepoBuilder(
+        builder: (context, repo) {
+          final all = repo.groupsOf(repo.me);
+          final groups = all.where((g) => g.name.toLowerCase().contains(_q.toLowerCase())).toList();
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text('Mis grupos'),
+              automaticallyImplyLeading: widget.standalone,
+            ),
+            floatingActionButton: repo.canCreateGroups()
+                ? FloatingActionButton(
+                    onPressed: () => push(context, const CreateGroupScreen()),
+                    child: const Icon(Icons.add_rounded),
+                  )
+                : null,
+            body: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: TextField(
+                    onChanged: (v) => setState(() => _q = v),
+                    decoration: const InputDecoration(hintText: 'Buscar grupos...', prefixIcon: Icon(Icons.search_rounded)),
                   ),
-                ],
-              );
-            },
-          ),
-          icon: const Icon(Icons.add),
-          label: const Text('Crear grupo'),
-        ),
-      ],
-    );
-  }
+                ),
+                Expanded(
+                  child: groups.isEmpty
+                      ? EmptyState(
+                          icon: Icons.groups_outlined,
+                          title: all.isEmpty ? 'Aún no hay grupos' : 'Sin resultados',
+                          message: all.isEmpty
+                              ? (repo.canCreateGroups()
+                                  ? 'Crea tu primer grupo para empezar a dividir gastos.'
+                                  : 'Pide a un organizador que te invite con tu correo.')
+                              : null,
+                          actionLabel: all.isEmpty && repo.canCreateGroups() ? 'Crear grupo' : null,
+                          onAction: () => push(context, const CreateGroupScreen()),
+                        )
+                      : ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 90),
+                          children: [for (final g in groups) GroupTile(g)],
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
 }

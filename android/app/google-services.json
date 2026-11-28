@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "528957627653",
+    "project_id": "splitflow-766",
+    "storage_bucket": "splitflow-766.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:528957627653:android:e8a716a2a204376590eb6c",
+        "android_client_info": {
+          "package_name": "com.example.split_flow"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "528957627653-biusp33f765s9n6uc2hh2cdmkvk15lj9.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.split_flow",
+            "certificate_hash": "19f372cb556a74cb382810e1266b1a4cdd7422b6"
+          }
+        },
+        {
+          "client_id": "528957627653-s7lkpatlpbv6di6kh319tm44p721aacd.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBU_8es11eDRc046GmKcLOcuDBwNtoLEH8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "528957627653-s7lkpatlpbv6di6kh319tm44p721aacd.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

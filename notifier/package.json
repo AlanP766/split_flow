@@ -1,0 +1,12 @@
+{
+  "name": "splitflow-notifier",
+  "version": "1.0.0",
+  "private": true,
+  "main": "notifier.js",
+  "scripts": {
+    "start": "node notifier.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1"
+  }
+}

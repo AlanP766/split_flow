@@ -1,76 +1,71 @@
 import 'package:flutter/material.dart';
-import '../widgets/recommendation_card.dart';
-import '../widgets/summary_card.dart';
+import '../data/format.dart';
+import '../models/models.dart';
+import '../widgets/widgets.dart';
+import 'payments_history_screen.dart';
+import 'register_payment_screen.dart';
 
 class DebtsScreen extends StatelessWidget {
-  const DebtsScreen({super.key});
+  const DebtsScreen({super.key, required this.group});
+  final Group group;
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Deudas')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          const SummaryCard(title: 'Deudas pendientes del grupo', amount: '\$850', icon: Icons.account_balance_wallet_outlined, color: Color(0xFFFFA64D)),
-          const SizedBox(height: 20),
-          const Text('Quién debe a quién', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 12),
-          _DebtTile(debtor: 'Pedro', creditor: 'Alan', amount: '\$125'),
-          _DebtTile(debtor: 'Juan', creditor: 'Alan', amount: '\$75'),
-          _DebtTile(debtor: 'Carlos', creditor: 'Juan', amount: '\$50'),
-          const SizedBox(height: 12),
-          const RecommendationCard(text: 'Registra una deuda como pagada cuando los integrantes confirmen la liquidación. Esta versión no realiza transferencias bancarias.'),
-        ],
-      ),
-    );
-  }
-}
-
-class _DebtTile extends StatelessWidget {
-  final String debtor;
-  final String creditor;
-  final String amount;
-  const _DebtTile({required this.debtor, required this.creditor, required this.amount});
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: const Color(0xFFE85D75).withOpacity(0.12),
-          child: const Icon(Icons.person_outline, color: Color(0xFFE85D75)),
-        ),
-        title: Text('$debtor → $creditor', style: const TextStyle(fontWeight: FontWeight.bold)),
-        subtitle: const Text('Deuda pendiente'),
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(amount, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFE85D75))),
-            TextButton(
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (dialogContext) => AlertDialog(
-                  title: const Text('Registrar liquidación'),
-                  content: Text('¿Marcar la deuda de $debtor a $creditor por $amount como pagada? Es una demostración y no mueve dinero.'),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
-                    FilledButton(
-                      onPressed: () {
-                        Navigator.pop(dialogContext);
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Demo: aquí se actualizaría la deuda.')));
-                      },
-                      child: const Text('Confirmar'),
-                    ),
-                  ],
-                ),
-              ),
-              child: const Text('Liquidar'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => RepoBuilder(
+        builder: (context, repo) {
+          final debts = repo.debts(group);
+          return Scaffold(
+            appBar: AppBar(title: const Text('Deudas entre integrantes')),
+            body: debts.isEmpty
+                ? const EmptyState(
+                    icon: Icons.verified_rounded,
+                    title: '¡Todo al corriente!',
+                    message: 'Nadie le debe a nadie en este grupo.',
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      for (final d in debts)
+                        AppCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Avatar(repo.userById(d.fromId).name, radius: 20),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text.rich(
+                                      TextSpan(
+                                        style: const TextStyle(fontSize: 15),
+                                        children: [
+                                          TextSpan(text: repo.userById(d.fromId).name.split(' ').first, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                          const TextSpan(text: ' debe a '),
+                                          TextSpan(text: repo.userById(d.toId).name.split(' ').first, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  Text(money(d.amount), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: AppColors.red)),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              PrimaryButton(
+                                label: 'Registrar pago',
+                                icon: Icons.check_circle_outline_rounded,
+                                onPressed: () => push(context, RegisterPaymentScreen(group: group, debt: d)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 6),
+                      SecondaryButton(
+                        label: 'Historial de pagos',
+                        icon: Icons.history_rounded,
+                        onPressed: () => push(context, PaymentsHistoryScreen(group: group)),
+                      ),
+                    ],
+                  ),
+          );
+        },
+      );
 }

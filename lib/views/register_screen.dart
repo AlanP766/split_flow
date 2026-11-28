@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
-import '../data/demo_auth.dart';
-import 'role_router.dart';
+import '../data/app_repository.dart';
+import '../widgets/widgets.dart';
+import 'login_screen.dart';
+import 'role_selection_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -10,178 +12,95 @@ class RegisterScreen extends StatefulWidget {
 }
 
 class _RegisterScreenState extends State<RegisterScreen> {
-  final _formKey = GlobalKey<FormState>();
+  final _form = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _email = TextEditingController();
-  final _password = TextEditingController();
-  final _confirm = TextEditingController();
-
-  String? _error;
-  bool _hidePassword = true;
+  final _pass = TextEditingController();
+  final _pass2 = TextEditingController();
 
   @override
   void dispose() {
     _name.dispose();
     _email.dispose();
-    _password.dispose();
-    _confirm.dispose();
+    _pass.dispose();
+    _pass2.dispose();
     super.dispose();
   }
 
-  void _register() {
-    if (!_formKey.currentState!.validate()) return;
+  bool _loading = false;
 
-    final error = DemoAuth.register(
-      name: _name.text,
-      email: _email.text,
-      password: _password.text,
-    );
-
-    setState(() => _error = error);
-
-    if (error == null && mounted) {
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(
-          builder: (_) => const RoleRouter(),
-        ),
-        (route) => false,
-      );
+  Future<void> _register() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() => _loading = true);
+    final err = await AppRepository.instance.register(_name.text, _email.text, _pass.text);
+    if (!mounted) return;
+    setState(() => _loading = false);
+    if (err != null) {
+      showMsg(context, err);
+      return;
     }
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const RoleSelectionScreen()),
+      (r) => false,
+    );
   }
 
   @override
-  Widget build(BuildContext context) {
-    const purple = Color(0xFF6C5CE7);
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Crear cuenta')),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Crear cuenta')),
+        body: SafeArea(
+          child: ListView(
             padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Form(
-                key: _formKey,
+            children: [
+              const Center(child: Icon(Icons.groups_rounded, size: 64, color: AppColors.primary)),
+              const SizedBox(height: 8),
+              const Center(child: Text('Únete a SplitFlow', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+              const SizedBox(height: 24),
+              Form(
+                key: _form,
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Icon(
-                      Icons.person_add_alt_1,
-                      size: 48,
-                      color: purple,
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Únete a SplitFlow',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 25,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    TextFormField(
-                      controller: _name,
-                      decoration: const InputDecoration(
-                        labelText: 'Nombre',
-                        prefixIcon: Icon(Icons.person_outline),
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
-                          return 'Escribe tu nombre.';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 14),
-                    TextFormField(
+                    AppTextField(controller: _name, label: 'Nombre completo', icon: Icons.person_outline_rounded, validator: requiredField),
+                    AppTextField(
                       controller: _email,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(
-                        labelText: 'Correo electrónico',
-                        prefixIcon: Icon(Icons.email_outlined),
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
-                          return 'Escribe tu correo.';
-                        }
-                        if (!value.contains('@')) {
-                          return 'Escribe un correo válido.';
-                        }
-                        return null;
-                      },
+                      label: 'Correo electrónico',
+                      icon: Icons.mail_outline_rounded,
+                      keyboard: TextInputType.emailAddress,
+                      validator: (v) => (v == null || !v.contains('@')) ? 'Correo no válido' : null,
                     ),
-                    const SizedBox(height: 14),
-                    TextFormField(
-                      controller: _password,
-                      obscureText: _hidePassword,
-                      decoration: InputDecoration(
-                        labelText: 'Contraseña (mínimo 8 caracteres)',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        border: const OutlineInputBorder(),
-                        suffixIcon: IconButton(
-                          onPressed: () {
-                            setState(() {
-                              _hidePassword = !_hidePassword;
-                            });
-                          },
-                          icon: Icon(
-                            _hidePassword
-                                ? Icons.visibility
-                                : Icons.visibility_off,
-                          ),
-                        ),
-                      ),
-                      validator: (value) {
-                        if (value == null || value.length < 8) {
-                          return 'Usa al menos 8 caracteres.';
-                        }
-                        return null;
-                      },
+                    AppTextField(
+                      controller: _pass,
+                      label: 'Contraseña',
+                      icon: Icons.lock_outline_rounded,
+                      obscure: true,
+                      validator: (v) => (v == null || v.length < 6) ? 'Mínimo 6 caracteres' : null,
                     ),
-                    const SizedBox(height: 14),
-                    TextFormField(
-                      controller: _confirm,
-                      obscureText: _hidePassword,
-                      decoration: const InputDecoration(
-                        labelText: 'Confirmar contraseña',
-                        prefixIcon: Icon(Icons.lock_reset),
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) {
-                        if (value != _password.text) {
-                          return 'Las contraseñas no coinciden.';
-                        }
-                        return null;
-                      },
-                    ),
-                    if (_error != null) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        _error!,
-                        style: const TextStyle(color: Colors.red),
-                      ),
-                    ],
-                    const SizedBox(height: 22),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: purple,
-                        padding: const EdgeInsets.all(16),
-                      ),
-                      onPressed: _register,
-                      child: const Text('Crear cuenta'),
+                    AppTextField(
+                      controller: _pass2,
+                      label: 'Confirmar contraseña',
+                      icon: Icons.lock_outline_rounded,
+                      obscure: true,
+                      validator: (v) => v != _pass.text ? 'Las contraseñas no coinciden' : null,
                     ),
                   ],
                 ),
               ),
-            ),
+              const SizedBox(height: 4),
+              PrimaryButton(label: _loading ? 'Creando cuenta...' : 'Registrarse', onPressed: _loading ? null : _register),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text('¿Ya tienes cuenta?'),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(builder: (_) => const LoginScreen()),
+                    ),
+                    child: const Text('Inicia sesión'),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
-      ),
-    );
-  }
+      );
 }
