@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import '../models/models.dart';
 import 'push_service.dart';
 
@@ -34,13 +35,16 @@ class AppRepository extends ChangeNotifier {
   final List<AppNotification> notifications = []; // solo locales
   final List<Invitation> incoming = []; // invitaciones que me enviaron
   final List<Invitation> outgoing = []; // invitaciones que envié
+  final List<UserReport> reports = []; // admin: todos; organizador: los que envió
+  final List<LeaveRequest> leaveRequests = [];
+  List<UserReport> get openReports =>
+      reports.where((r) => r.status == ReportStatus.open).toList();
   List<Invitation> get pendingIncoming =>
       incoming.where((i) => i.status == InviteStatus.pending).toList();
 
   AppUser? currentUser;
-  bool notificationsOn = true;
-  bool soundOn = true;
-  bool locationOn = true;
+  /// Preferencia de notificaciones de la cuenta (se guarda en Firestore).
+  bool get notificationsOn => me.notificationsOn;
   ThemeMode themeMode = ThemeMode.light;
   String? lastError;
 
@@ -51,6 +55,7 @@ class AppRepository extends ChangeNotifier {
   StreamSubscription? _groupsSub;
   StreamSubscription? _inSub;
   StreamSubscription? _outSub;
+  StreamSubscription? _repSub;
   final Map<String, List<StreamSubscription>> _groupSubs = {};
   int _seq = 0;
 
@@ -81,6 +86,10 @@ class AppRepository extends ChangeNotifier {
       return null;
     } on fb.FirebaseAuthException catch (e) {
       return _authMsg(e);
+    } on _AccountDeleted {
+      return 'Esta cuenta fue eliminada por el administrador';
+    } on _AccountBlocked catch (e) {
+      return e.message;
     } catch (e) {
       return 'Error: $e';
     }
@@ -102,6 +111,10 @@ class AppRepository extends ChangeNotifier {
       return null;
     } on fb.FirebaseAuthException catch (e) {
       return _authMsg(e);
+    } on _AccountDeleted {
+      return 'Esta cuenta fue eliminada por el administrador';
+    } on _AccountBlocked catch (e) {
+      return e.message;
     } catch (e) {
       return 'Error: $e';
     }
@@ -109,23 +122,47 @@ class AppRepository extends ChangeNotifier {
 
   /// Inicio de sesión con Google (Android y web) usando Firebase Auth.
   Future<({String? error, bool isNew})> loginWithGoogle() async {
-    try {
+  try {
+    fb.UserCredential cred;
+    if (kIsWeb) {
       final provider = fb.GoogleAuthProvider();
-      final fb.UserCredential cred =
-          kIsWeb ? await _auth.signInWithPopup(provider) : await _auth.signInWithProvider(provider);
-      final user = cred.user;
-      if (user == null) return (error: 'No se pudo iniciar sesión', isNew: false);
-      await _startSession(user);
-      return (error: null, isNew: cred.additionalUserInfo?.isNewUser ?? false);
-    } on fb.FirebaseAuthException catch (e) {
-      if (e.code == 'popup-closed-by-user' || e.code == 'canceled' || e.code == 'web-context-canceled') {
-        return (error: 'Inicio de sesión cancelado', isNew: false);
-      }
-      return (error: _authMsg(e), isNew: false);
-    } catch (e) {
-      return (error: 'Error: $e', isNew: false);
+      cred = await _auth.signInWithPopup(provider);
+    } else {
+      final signIn = GoogleSignIn.instance;
+      await signIn.initialize(
+        serverClientId:
+            '528957627653-s7lkpatlpbv6di6kh319tm44p721aacd.apps.googleusercontent.com',
+      );
+      final googleUser = await signIn.authenticate();
+      final idToken = googleUser.authentication.idToken;
+      final credential = fb.GoogleAuthProvider.credential(idToken: idToken);
+      cred = await _auth.signInWithCredential(credential);
     }
+
+    final user = cred.user;
+    if (user == null) return (error: 'No se pudo iniciar sesión', isNew: false);
+    await _startSession(user);
+    return (error: null, isNew: cred.additionalUserInfo?.isNewUser ?? false);
+  } on GoogleSignInException catch (e) {
+    if (e.code == GoogleSignInExceptionCode.canceled) {
+      return (error: 'Inicio de sesión cancelado', isNew: false);
+    }
+    return (error: 'Error de Google Sign-In (${e.code.name})', isNew: false);
+  } on fb.FirebaseAuthException catch (e) {
+    if (e.code == 'popup-closed-by-user' ||
+        e.code == 'canceled' ||
+        e.code == 'web-context-canceled') {
+      return (error: 'Inicio de sesión cancelado', isNew: false);
+    }
+    return (error: _authMsg(e), isNew: false);
+  } on _AccountDeleted {
+    return (error: 'Esta cuenta fue eliminada por el administrador', isNew: false);
+  } on _AccountBlocked catch (e) {
+    return (error: e.message, isNew: false);
+  } catch (e) {
+    return (error: 'Error: $e', isNew: false);
   }
+}
 
   Future<String?> sendRecovery(String email) async {
     try {
@@ -133,6 +170,10 @@ class AppRepository extends ChangeNotifier {
       return null;
     } on fb.FirebaseAuthException catch (e) {
       return _authMsg(e);
+    } on _AccountDeleted {
+      return 'Esta cuenta fue eliminada por el administrador';
+    } on _AccountBlocked catch (e) {
+      return e.message;
     } catch (e) {
       return 'Error: $e';
     }
@@ -161,6 +202,19 @@ class AppRepository extends ChangeNotifier {
 
   Future<void> _startSession(fb.User fu) async {
     _stopAll();
+    // Si el administrador eliminó esta cuenta, no se permite entrar.
+    final deleted = await _db.collection('userDeletions').doc(fu.uid).get();
+    if (deleted.exists) {
+      await _auth.signOut();
+      throw _AccountDeleted();
+    }
+    // Si el administrador bloqueó la cuenta, no se permite entrar.
+    final mine = await _db.collection('users').doc(fu.uid).get();
+    if (mine.exists && mine.data()?['status'] == 'blocked') {
+      final reason = (mine.data()?['blockReason'] ?? '').toString();
+      await _auth.signOut();
+      throw _AccountBlocked(reason);
+    }
     // Asegura que exista su documento de usuario
     final ref = _db.collection('users').doc(fu.uid);
     final snap = await ref.get();
@@ -200,6 +254,12 @@ class AppRepository extends ChangeNotifier {
         .snapshots()
         .listen((s) => _applyInvites(outgoing, s), onError: _err);
 
+    // Reportes: el administrador ve todos; los demás solo los que enviaron
+    final Query<Map<String, dynamic>> rq = me.role == UserRole.admin
+        ? _db.collection('reports')
+        : _db.collection('reports').where('reporterId', isEqualTo: fu.uid);
+    _repSub = rq.snapshots().listen(_applyReports, onError: _err);
+
     // Escucha grupos
     Query<Map<String, dynamic>> q = _db.collection('groups');
     if (me.role != UserRole.admin) {
@@ -215,6 +275,7 @@ class AppRepository extends ChangeNotifier {
     _groupsSub?.cancel();
     _inSub?.cancel();
     _outSub?.cancel();
+    _repSub?.cancel();
     for (final l in _groupSubs.values) {
       for (final s in l) {
         s.cancel();
@@ -227,6 +288,8 @@ class AppRepository extends ChangeNotifier {
     payments.clear();
     incoming.clear();
     outgoing.clear();
+    reports.clear();
+    leaveRequests.clear();
   }
 
   void logout() {
@@ -275,14 +338,20 @@ class AppRepository extends ChangeNotifier {
       final email = (m['email'] ?? '').toString();
       final role = _enum(UserRole.values, m['role'], UserRole.member);
       final isGuest = m['guest'] == true;
+      final isBlocked = m['status'] == 'blocked';
+      final blockReason = (m['blockReason'] ?? '').toString();
+      final notifOn = m['notificationsOn'] != false;
       final u = _findUser(d.id);
       if (u == null) {
-        users.add(AppUser(id: d.id, name: name, email: email, role: role, guest: isGuest, createdAt: _date(m['createdAt'])));
+        users.add(AppUser(id: d.id, name: name, email: email, role: role, guest: isGuest, blocked: isBlocked, blockReason: blockReason, notificationsOn: notifOn, createdAt: _date(m['createdAt'])));
       } else {
         u.name = name;
         u.email = email;
         u.role = role;
         u.guest = isGuest;
+        u.blocked = isBlocked;
+        u.blockReason = blockReason;
+        u.notificationsOn = notifOn;
       }
     }
     users.removeWhere((u) => !ids.contains(u.id));
@@ -346,6 +415,7 @@ class AppRepository extends ChangeNotifier {
       }
       expenses.removeWhere((e) => e.groupId == g.id);
       payments.removeWhere((p) => p.groupId == g.id);
+      leaveRequests.removeWhere((l) => l.groupId == g.id);
     }
     notifyListeners();
   }
@@ -353,9 +423,15 @@ class AppRepository extends ChangeNotifier {
   void _watchGroup(String gid) {
     if (_groupSubs.containsKey(gid)) return;
     final ref = _db.collection('groups').doc(gid);
+    final g = groupById(gid);
+    // El organizador ve todas las solicitudes del grupo; los demás solo la suya.
+    final Query<Map<String, dynamic>> lq = (g != null && canManage(g))
+        ? _db.collection('leaveRequests').where('groupId', isEqualTo: gid)
+        : _db.collection('leaveRequests').where('groupId', isEqualTo: gid).where('userId', isEqualTo: me.id);
     _groupSubs[gid] = [
       ref.collection('expenses').snapshots().listen((s) => _applyExpenses(gid, s), onError: _err),
       ref.collection('payments').snapshots().listen((s) => _applyPayments(gid, s), onError: _err),
+      lq.snapshots().listen((s) => _applyLeaves(gid, s), onError: _err),
     ];
   }
 
@@ -782,19 +858,21 @@ class AppRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setNotificationsOn(bool v) {
-    notificationsOn = v;
+  /// Activa o desactiva los avisos de esta cuenta (celular y actividad en la app).
+  /// Se guarda en el perfil, así que se conserva al cerrar la app y el notificador la respeta.
+  Future<String?> setNotificationsOn(bool v) async {
+    final prev = me.notificationsOn;
+    me.notificationsOn = v;
     notifyListeners();
-  }
-
-  void setSoundOn(bool v) {
-    soundOn = v;
-    notifyListeners();
-  }
-
-  void setLocationOn(bool v) {
-    locationOn = v;
-    notifyListeners();
+    try {
+      await _db.collection('users').doc(me.id).update({'notificationsOn': v});
+      return null;
+    } catch (e) {
+      me.notificationsOn = prev;
+      notifyListeners();
+      _err(e);
+      return 'No se pudo guardar el ajuste';
+    }
   }
 
   void setDark(bool v) {
@@ -808,11 +886,201 @@ class AppRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Borra el perfil y lo saca de los grupos. (La cuenta de acceso en
-  /// Firebase Auth se elimina desde la consola de Firebase.)
+  // ------------------------------------------------------------------
+  //  EDITAR GRUPO, BLOQUEOS, REPORTES Y SOLICITUDES DE SALIDA
+  // ------------------------------------------------------------------
+  void _applyReports(QuerySnapshot<Map<String, dynamic>> s) {
+    final list = s.docs.map((d) {
+      final m = d.data();
+      return UserReport(
+        id: d.id,
+        groupId: (m['groupId'] ?? '').toString(),
+        groupName: (m['groupName'] ?? '').toString(),
+        reportedId: (m['reportedId'] ?? '').toString(),
+        reportedName: (m['reportedName'] ?? '').toString(),
+        reporterId: (m['reporterId'] ?? '').toString(),
+        reporterName: (m['reporterName'] ?? '').toString(),
+        category: (m['category'] ?? '').toString(),
+        detail: (m['detail'] ?? '').toString(),
+        status: _enum(ReportStatus.values, m['status'], ReportStatus.open),
+        resolution: (m['resolution'] ?? '').toString(),
+        createdAt: _date(m['createdAt']),
+      );
+    }).toList();
+    list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    reports
+      ..clear()
+      ..addAll(list);
+    notifyListeners();
+  }
+
+  void _applyLeaves(String gid, QuerySnapshot<Map<String, dynamic>> s) {
+    leaveRequests.removeWhere((l) => l.groupId == gid);
+    for (final d in s.docs) {
+      final m = d.data();
+      leaveRequests.add(LeaveRequest(
+        id: d.id,
+        groupId: gid,
+        groupName: (m['groupName'] ?? '').toString(),
+        userId: (m['userId'] ?? '').toString(),
+        userName: (m['userName'] ?? '').toString(),
+        reason: (m['reason'] ?? '').toString(),
+        status: _enum(LeaveStatus.values, m['status'], LeaveStatus.pending),
+        createdAt: _date(m['createdAt']),
+      ));
+    }
+    notifyListeners();
+  }
+
+  /// El organizador (o el admin) edita nombre, descripción e ícono.
+  void updateGroup(Group g, String name, String description, int iconIndex) {
+    g.name = name.trim();
+    g.description = description.trim();
+    g.iconIndex = iconIndex;
+    _db.collection('groups').doc(g.id).update({
+      'name': g.name,
+      'description': g.description,
+      'iconIndex': iconIndex,
+    }).catchError(_err);
+    notifyListeners();
+  }
+
+  /// Bloquea una cuenta (solo el administrador de la app).
+  /// Devuelve un mensaje de error si no se pudo guardar.
+  Future<String?> blockUser(AppUser u, String reason) async {
+    if (u.id == me.id) return 'No puedes bloquear tu propia cuenta';
+    final prevBlocked = u.blocked;
+    final prevReason = u.blockReason;
+    u.blocked = true;
+    u.blockReason = reason.trim();
+    notifyListeners();
+    try {
+      await _db.collection('users').doc(u.id).update({
+        'status': 'blocked',
+        'blockReason': u.blockReason,
+        'blockedAt': Timestamp.now(),
+      });
+      return null;
+    } catch (e) {
+      u.blocked = prevBlocked;
+      u.blockReason = prevReason;
+      notifyListeners();
+      _err(e);
+      return 'No se pudo bloquear: $e';
+    }
+  }
+
+  Future<String?> unblockUser(AppUser u) async {
+    final prevReason = u.blockReason;
+    u.blocked = false;
+    u.blockReason = '';
+    notifyListeners();
+    try {
+      await _db.collection('users').doc(u.id).update({
+        'status': 'active',
+        'blockReason': '',
+        'blockedAt': FieldValue.delete(),
+      });
+      return null;
+    } catch (e) {
+      u.blocked = true;
+      u.blockReason = prevReason;
+      notifyListeners();
+      _err(e);
+      return 'No se pudo desbloquear: $e';
+    }
+  }
+
+  /// El organizador reporta a un integrante; le llega al administrador de la app.
+  String? reportUser(Group g, AppUser target, String category, String detail) {
+    if (detail.trim().isEmpty) return 'Describe el motivo del reporte';
+    _db.collection('reports').doc().set({
+      'groupId': g.id,
+      'groupName': g.name,
+      'reportedId': target.id,
+      'reportedName': target.name,
+      'reporterId': me.id,
+      'reporterName': me.name,
+      'category': category,
+      'detail': detail.trim(),
+      'status': 'open',
+      'resolution': '',
+      'createdAt': Timestamp.now(),
+    }).catchError(_err);
+    return null;
+  }
+
+  /// El administrador atiende un reporte: puede sancionar (bloquear), resolver o descartar.
+  void resolveReport(UserReport r, {required bool dismiss, String resolution = '', bool block = false}) {
+    if (block) {
+      final u = _findUser(r.reportedId);
+      if (u != null) blockUser(u, resolution.trim().isEmpty ? 'Sanción por reporte' : resolution);
+    }
+    _db.collection('reports').doc(r.id).update({
+      'status': dismiss ? 'dismissed' : 'resolved',
+      'resolution': resolution.trim(),
+      'resolvedBy': me.id,
+      'resolvedAt': Timestamp.now(),
+    }).catchError(_err);
+  }
+
+  List<LeaveRequest> leaveRequestsFor(Group g) {
+    final l = leaveRequests.where((x) => x.groupId == g.id).toList();
+    l.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return l;
+  }
+
+  LeaveRequest? myLeaveRequest(Group g) {
+    for (final l in leaveRequests) {
+      if (l.groupId == g.id && l.userId == me.id) return l;
+    }
+    return null;
+  }
+
+  String? requestLeave(Group g, String reason) {
+    if (g.organizerId == me.id) {
+      return 'El organizador no puede salirse: nombra a otro organizador o elimina el grupo';
+    }
+    final mine = myLeaveRequest(g);
+    if (mine != null && mine.status == LeaveStatus.pending) return 'Ya enviaste una solicitud';
+    _db.collection('leaveRequests').doc('${g.id}_${me.id}').set({
+      'groupId': g.id,
+      'groupName': g.name,
+      'userId': me.id,
+      'userName': me.name,
+      'reason': reason.trim(),
+      'status': 'pending',
+      'createdAt': Timestamp.now(),
+    }).catchError(_err);
+    return null;
+  }
+
+  void approveLeave(LeaveRequest r) {
+    final batch = _db.batch();
+    batch.update(_db.collection('groups').doc(r.groupId), {
+      'memberIds': FieldValue.arrayRemove([r.userId]),
+    });
+    batch.update(_db.collection('leaveRequests').doc(r.id), {'status': 'approved'});
+    batch.commit().catchError(_err);
+  }
+
+  void rejectLeave(LeaveRequest r) {
+    _db.collection('leaveRequests').doc(r.id).update({'status': 'rejected'}).catchError(_err);
+  }
+
+  /// Elimina la cuenta por completo. La app quita el perfil al instante y deja una
+  /// solicitud en `userDeletions`; el notificador (Node.js) borra la cuenta de acceso,
+  /// sus gastos, pagos, invitaciones y tokens. Mientras tanto la cuenta ya no puede entrar.
   String? deleteUser(AppUser u) {
     if (u.id == me.id) return 'No puedes eliminar tu propia cuenta';
     final batch = _db.batch();
+    batch.set(_db.collection('userDeletions').doc(u.id), {
+      'email': u.email.toLowerCase(),
+      'name': u.name,
+      'status': 'pending',
+      'requestedBy': me.id,
+      'createdAt': Timestamp.now(),
+    });
     for (final g in groups.where((g) => g.memberIds.contains(u.id))) {
       batch.update(_db.collection('groups').doc(g.id), {
         'memberIds': FieldValue.arrayRemove([u.id]),
@@ -822,6 +1090,16 @@ class AppRepository extends ChangeNotifier {
     batch.commit().catchError(_err);
     return null;
   }
+}
+
+class _AccountDeleted implements Exception {}
+
+class _AccountBlocked implements Exception {
+  final String reason;
+  _AccountBlocked(this.reason);
+  String get message => reason.isEmpty
+      ? 'Tu cuenta está bloqueada. Contacta al administrador.'
+      : 'Tu cuenta está bloqueada: $reason';
 }
 
 class _Bal {

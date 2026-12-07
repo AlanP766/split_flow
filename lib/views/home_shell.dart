@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../widgets/widgets.dart';
 import 'admin_home.dart';
+import 'blocked_screen.dart';
 import 'groups_screen.dart';
 import 'member_home.dart';
 import 'organizer_home.dart';
@@ -21,6 +22,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) => RepoBuilder(
         builder: (context, repo) {
+          if (repo.me.blocked) return const BlockedScreen();
           final role = repo.me.role;
           final home = role == UserRole.admin
               ? const AdminHome()

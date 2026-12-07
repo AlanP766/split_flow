@@ -3,6 +3,7 @@ import '../data/app_repository.dart';
 import '../data/format.dart';
 import '../models/models.dart';
 import '../widgets/widgets.dart';
+import 'report_user_screen.dart';
 
 class MemberDetailScreen extends StatelessWidget {
   const MemberDetailScreen({super.key, required this.group, required this.user});
@@ -48,6 +49,14 @@ class MemberDetailScreen extends StatelessWidget {
                     onPressed: () => push(context, EditMemberScreen(group: group, user: user)),
                   ),
                   const SizedBox(height: 10),
+                  if (user.id != repo.me.id && !user.guest) ...[
+                    SecondaryButton(
+                      label: 'Reportar usuario',
+                      icon: Icons.flag_outlined,
+                      onPressed: () => push(context, ReportUserScreen(group: group, user: user)),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   if (group.organizerId != user.id)
                     SecondaryButton(
                       label: 'Eliminar del grupo',

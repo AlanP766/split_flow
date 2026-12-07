@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../widgets/widgets.dart';
+import 'admin_reports_screen.dart';
 import 'admin_users_screen.dart';
 import 'groups_screen.dart';
 import 'notifications_screen.dart';
@@ -32,6 +33,13 @@ class AdminHome extends StatelessWidget {
                     ],
                   ),
                   const SectionTitle('Acciones rápidas'),
+                  MenuTile(
+                    icon: Icons.flag_rounded,
+                    color: AppColors.red,
+                    title: 'Reportes de usuarios',
+                    subtitle: '${repo.openReports.length} pendientes',
+                    onTap: () => push(context, const AdminReportsScreen()),
+                  ),
                   MenuTile(icon: Icons.manage_accounts_rounded, title: 'Gestionar usuarios', onTap: () => push(context, const AdminUsersScreen())),
                   MenuTile(icon: Icons.groups_rounded, title: 'Gestionar grupos', onTap: () => push(context, const GroupsScreen(standalone: true))),
                   MenuTile(icon: Icons.bar_chart_rounded, title: 'Ver reportes', onTap: () => push(context, const StatisticsScreen(standalone: true))),

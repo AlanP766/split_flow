@@ -5,6 +5,8 @@ import '../models/models.dart';
 import '../widgets/widgets.dart';
 import 'balance_screen.dart';
 import 'debts_screen.dart';
+import 'edit_group_screen.dart';
+import 'leave_requests_screen.dart';
 import 'expenses_screen.dart';
 import 'members_screen.dart';
 import 'payments_history_screen.dart';
@@ -23,6 +25,12 @@ class GroupDetailScreen extends StatelessWidget {
             appBar: AppBar(
               title: Text(group.name),
               actions: [
+                if (repo.canManage(group))
+                  IconButton(
+                    tooltip: 'Editar grupo',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: () => push(context, EditGroupScreen(group: group)),
+                  ),
                 if (repo.canManage(group))
                   IconButton(
                     icon: const Icon(Icons.delete_outline_rounded),
@@ -102,6 +110,28 @@ class GroupDetailScreen extends StatelessWidget {
                 MenuTile(icon: Icons.swap_horiz_rounded, title: 'Deudas entre integrantes', subtitle: '${repo.debts(group).length} pendientes', onTap: () => push(context, DebtsScreen(group: group))),
                 MenuTile(icon: Icons.history_rounded, title: 'Historial de pagos', onTap: () => push(context, PaymentsHistoryScreen(group: group))),
                 MenuTile(icon: Icons.bar_chart_rounded, title: 'Estadísticas', onTap: () => push(context, StatisticsScreen(group: group))),
+                if (repo.canManage(group))
+                  MenuTile(
+                    icon: Icons.exit_to_app_rounded,
+                    title: 'Solicitudes de salida',
+                    subtitle:
+                        '${repo.leaveRequestsFor(group).where((l) => l.status == LeaveStatus.pending).length} pendientes',
+                    onTap: () => push(context, LeaveRequestsScreen(group: group)),
+                  ),
+                if (group.organizerId != repo.me.id && repo.me.role != UserRole.admin)
+                  Builder(builder: (_) {
+                    final mine = repo.myLeaveRequest(group);
+                    final pending = mine != null && mine.status == LeaveStatus.pending;
+                    return MenuTile(
+                      icon: Icons.logout_rounded,
+                      color: AppColors.red,
+                      title: pending ? 'Solicitud de salida enviada' : 'Solicitar salir del grupo',
+                      subtitle: pending
+                          ? 'Esperando respuesta del organizador'
+                          : (mine != null && mine.status == LeaveStatus.rejected ? 'Tu última solicitud fue rechazada' : null),
+                      onTap: pending ? null : () => askLeaveGroup(context, group),
+                    );
+                  }),
               ],
             ),
           );
